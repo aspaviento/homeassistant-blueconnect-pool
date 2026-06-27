@@ -1,0 +1,15 @@
+{
+  "domain": "blueconnect_pool",
+  "name": "BlueConnect Pool",
+  "after_dependencies": [],
+  "codeowners": [
+    "@aspaviento"
+  ],
+  "config_flow": true,
+  "documentation": "https://github.com/aspaviento/homeassistant-blueconnect-pool",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/aspaviento/homeassistant-blueconnect-pool/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}

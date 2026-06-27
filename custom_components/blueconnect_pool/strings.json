@@ -1,0 +1,60 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BlueConnect Pool",
+        "description": "Configure the BlueConnect cloud credentials and the valid filtration windows.",
+        "data": {
+          "email": "Email",
+          "password": "Password",
+          "pool_id": "Pool ID",
+          "blue_id": "Blue ID",
+          "scan_interval": "Polling interval in minutes",
+          "valid_windows": "Valid reading windows"
+        },
+        "data_description": {
+          "valid_windows": "Comma-separated HH:MM-HH:MM windows, for example 10:00-11:00,13:00-15:00,17:00-18:00."
+        }
+      }
+    },
+    "error": {
+      "required": "This field is required.",
+      "invalid_windows": "Use comma-separated HH:MM-HH:MM windows.",
+      "invalid_scan_interval": "The polling interval must be at least 30 minutes."
+    },
+    "abort": {
+      "already_configured": "This BlueConnect device is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "BlueConnect Pool options",
+        "data": {
+          "scan_interval": "Polling interval in minutes",
+          "valid_windows": "Valid reading windows"
+        },
+        "data_description": {
+          "valid_windows": "Comma-separated HH:MM-HH:MM windows. Measurements outside these windows are ignored and the last valid value is kept."
+        }
+      }
+    },
+    "error": {
+      "invalid_windows": "Use comma-separated HH:MM-HH:MM windows.",
+      "invalid_scan_interval": "The polling interval must be at least 30 minutes."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "temperature": {
+        "name": "Temperature"
+      },
+      "ph": {
+        "name": "pH"
+      },
+      "orp": {
+        "name": "ORP"
+      }
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "BlueConnect Pool",
+        "description": "Configura las credenciales de BlueConnect y las ventanas validas de filtrado.",
+        "data": {
+          "email": "Email",
+          "password": "Password",
+          "pool_id": "Pool ID",
+          "blue_id": "Blue ID",
+          "scan_interval": "Intervalo de consulta en minutos",
+          "valid_windows": "Ventanas de lectura validas"
+        },
+        "data_description": {
+          "valid_windows": "Ventanas HH:MM-HH:MM separadas por comas, por ejemplo 10:00-11:00,13:00-15:00,17:00-18:00."
+        }
+      }
+    },
+    "error": {
+      "required": "Este campo es obligatorio.",
+      "invalid_windows": "Usa ventanas HH:MM-HH:MM separadas por comas.",
+      "invalid_scan_interval": "El intervalo de consulta debe ser de al menos 30 minutos."
+    },
+    "abort": {
+      "already_configured": "Este dispositivo BlueConnect ya esta configurado."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Opciones de BlueConnect Pool",
+        "data": {
+          "scan_interval": "Intervalo de consulta en minutos",
+          "valid_windows": "Ventanas de lectura validas"
+        },
+        "data_description": {
+          "valid_windows": "Ventanas HH:MM-HH:MM separadas por comas. Las medidas fuera de estas ventanas se ignoran y se mantiene el ultimo valor valido."
+        }
+      }
+    },
+    "error": {
+      "invalid_windows": "Usa ventanas HH:MM-HH:MM separadas por comas.",
+      "invalid_scan_interval": "El intervalo de consulta debe ser de al menos 30 minutos."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "temperature": {
+        "name": "Temperatura"
+      },
+      "ph": {
+        "name": "pH"
+      },
+      "orp": {
+        "name": "ORP"
+      }
+    }
+  }
+}

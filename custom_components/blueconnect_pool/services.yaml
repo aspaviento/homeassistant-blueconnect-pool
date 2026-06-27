@@ -1,0 +1,6 @@
+refresh:
+  name: Refresh
+  description: Force an immediate BlueConnect cloud poll for the selected device.
+  target:
+    device:
+      integration: blueconnect_pool
