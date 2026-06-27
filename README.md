@@ -44,6 +44,8 @@ Other BlueConnect / Blue Riiot devices may work if they expose the same
 
 This repository can be installed as a HACS custom repository.
 
+[![Open your Home Assistant instance and open this repository inside HACS.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=aspaviento&repository=homeassistant-blueconnect-pool&category=integration)
+
 1. Open HACS in Home Assistant.
 2. Go to custom repositories.
 3. Add `https://github.com/aspaviento/homeassistant-blueconnect-pool` as an
@@ -172,10 +174,11 @@ target:
 If no target device is provided, all configured BlueConnect Pool entries are
 refreshed.
 
-## Privacy
+## Data and credentials
 
-Do not publish your BlueConnect email, password, pool ID, or device ID. The
-sample payload in this repository uses synthetic identifiers.
+The integration stores the BlueConnect account credentials and device identifiers
+in Home Assistant's config entry storage. The sample payload included in this
+repository uses synthetic identifiers.
 
 ## API reference
 
