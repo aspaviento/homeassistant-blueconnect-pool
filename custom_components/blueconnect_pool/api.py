@@ -38,6 +38,16 @@ class AwsCredentials:
     expiration: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class PoolBlueDevicePair:
+    """A discovered swimming pool paired with one of its Blue devices."""
+
+    pool_id: str
+    pool_name: str
+    blue_id: str
+    blue_label: str
+
+
 class BlueConnectApiClient:
     """Client for the cloud API used by the Blue Riiot app."""
 
@@ -46,8 +56,8 @@ class BlueConnectApiClient:
         session: ClientSession,
         email: str,
         password: str,
-        pool_id: str,
-        blue_id: str,
+        pool_id: str | None = None,
+        blue_id: str | None = None,
     ) -> None:
         """Initialize the API client."""
         self._session = session
@@ -59,12 +69,28 @@ class BlueConnectApiClient:
 
     async def async_last_measurements(self) -> dict[str, Any]:
         """Fetch the latest pool measurements."""
+        if not self._pool_id or not self._blue_id:
+            raise BlueConnectApiError("BlueConnect pool_id and blue_id are not configured")
         await self._async_ensure_credentials()
         path = (
             f"/swimming_pool/{quote(self._pool_id, safe='')}/"
             f"blue/{quote(self._blue_id, safe='')}/lastMeasurements"
         )
         return await self._async_signed_get(path, {"mode": "blue_and_strip"})
+
+    async def async_discover_pool_blue_pairs(self) -> list[PoolBlueDevicePair]:
+        """Discover the swimming pools and Blue devices available to the account."""
+        await self._async_ensure_credentials()
+        pools_payload = await self._async_signed_get("/swimming_pool/")
+        pools = parse_swimming_pools_payload(pools_payload)
+
+        devices_by_pool: dict[str, list[dict[str, str]]] = {}
+        for pool in pools:
+            path = f"/swimming_pool/{quote(pool['pool_id'], safe='')}/blue/"
+            devices_payload = await self._async_signed_get(path)
+            devices_by_pool[pool["pool_id"]] = parse_blue_devices_payload(devices_payload)
+
+        return build_pool_blue_pairs(pools, devices_by_pool)
 
     async def _async_ensure_credentials(self) -> None:
         """Log in when credentials are missing or nearly expired."""
@@ -93,7 +119,8 @@ class BlueConnectApiClient:
                 expiration=expiration,
             )
         except (KeyError, TypeError, ValueError) as err:
-            _LOGGER.debug("Unexpected BlueConnect login response: %s", data)
+            keys = sorted(data) if isinstance(data, dict) else type(data).__name__
+            _LOGGER.debug("Unexpected BlueConnect login response shape: %s", keys)
             raise BlueConnectApiError("BlueConnect login response did not include AWS credentials") from err
 
     async def _async_signed_get(self, path: str, query: dict[str, str] | None = None) -> dict[str, Any]:
@@ -194,3 +221,52 @@ def _signature_key(secret_key: str, date_stamp: str) -> bytes:
 def redact_payload(payload: dict[str, Any]) -> str:
     """Return a compact payload dump safe enough for debug logs."""
     return json.dumps(payload, sort_keys=True, default=str)
+
+
+def parse_swimming_pools_payload(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Return the pools (id and display name) from a `/swimming_pool/` response."""
+    pools: list[dict[str, str]] = []
+    for item in payload.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        pool_id = item.get("swimming_pool_id")
+        if not isinstance(pool_id, str) or not pool_id:
+            continue
+        name = item.get("name")
+        pools.append({"pool_id": pool_id, "name": name if isinstance(name, str) and name else pool_id})
+    return pools
+
+
+def parse_blue_devices_payload(payload: dict[str, Any]) -> list[dict[str, str]]:
+    """Return the Blue devices (id and display label) from a `/blue/` response."""
+    devices: list[dict[str, str]] = []
+    for item in payload.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        blue_id = item.get("blue_device_serial")
+        if not isinstance(blue_id, str) or not blue_id:
+            continue
+        blue_device = item.get("blue_device")
+        hw_type = blue_device.get("hw_type") if isinstance(blue_device, dict) else None
+        label = f"{hw_type.title()} ({blue_id})" if isinstance(hw_type, str) and hw_type else blue_id
+        devices.append({"blue_id": blue_id, "label": label})
+    return devices
+
+
+def build_pool_blue_pairs(
+    pools: list[dict[str, str]],
+    devices_by_pool: dict[str, list[dict[str, str]]],
+) -> list[PoolBlueDevicePair]:
+    """Combine discovered pools and their Blue devices into flat, selectable pairs."""
+    pairs: list[PoolBlueDevicePair] = []
+    for pool in pools:
+        for device in devices_by_pool.get(pool["pool_id"], []):
+            pairs.append(
+                PoolBlueDevicePair(
+                    pool_id=pool["pool_id"],
+                    pool_name=pool["name"],
+                    blue_id=device["blue_id"],
+                    blue_label=device["label"],
+                )
+            )
+    return pairs
