@@ -80,11 +80,19 @@ The setup form asks for:
 
 - `Email`: BlueConnect account email.
 - `Password`: BlueConnect account password.
-- `Pool ID`: BlueConnect swimming pool ID.
-- `Blue ID`: BlueConnect device ID.
 - `Polling interval in minutes`: how often Home Assistant asks the cloud API
   for the latest data.
 - `Valid reading windows`: comma-separated `HH:MM-HH:MM` windows.
+
+The `Pool ID` and `Blue ID` are no longer entered by hand. After you submit
+your email and password, the integration signs in to the BlueConnect cloud
+and lists the pools and Blue devices available on the account:
+
+- If exactly one pool/device pair is found, it is selected automatically.
+- If more than one pair is found, a second step shows a selection menu so you
+  can pick which pool and Blue device to add.
+
+See [`CHANGES.md`](CHANGES.md) for details on this config flow change.
 
 Default polling interval: `60` minutes. The minimum accepted interval is `30`
 minutes.
