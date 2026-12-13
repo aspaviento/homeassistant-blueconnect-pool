@@ -125,6 +125,39 @@ class BlueConnectCoordinator(DataUpdateCoordinator[PoolData]):
         except (OSError, ValueError, TypeError):
             _LOGGER.warning("Could not restore BlueConnect reading cache")
 
+    async def async_restore_data(self) -> None:
+        """Restore the cache and recover missing readings from earlier releases."""
+        await self.async_load_cached_data()
+        existing = self._last_accepted.measurements if self._last_accepted else {}
+        missing = set(MEASUREMENT_NAMES) - existing.keys()
+        if not missing:
+            return
+
+        from .restore import async_read_history, readings_from_history
+
+        now = datetime.now(UTC)
+        history = await async_read_history(self.hass, self.config_entry, missing, now)
+        recovered = readings_from_history(history, now, self._timestamp_in_window)
+        if not recovered:
+            return
+        measurements = {
+            **existing,
+            **{
+                name: replace(item, expired=True if item.expired is True else None)
+                for name, item in recovered.items()
+                if name in missing
+            },
+        }
+        if self._last_accepted is None:
+            self._last_accepted = parse_pool_data({"status": "OK"}, now)
+        self._last_accepted = replace(
+            self._last_accepted,
+            measurements=measurements,
+            last_blue_measure_timestamp=max(item.timestamp for item in measurements.values()),
+            last_successful_poll_timestamp=None,
+        )
+        await self._async_save_readings(self._last_accepted)
+
     async def _async_save_readings(self, data: PoolData) -> None:
         """Persist readings only; credentials and account identifiers are excluded."""
         payload = {

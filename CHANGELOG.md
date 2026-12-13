@@ -5,6 +5,9 @@
 - Persist accepted measurements across integration reloads and Home Assistant
   restarts using Home Assistant storage. Recheck restored measurements against
   the current reading windows and remove the cache when the entry is deleted.
+- Automatically recover missing accepted readings from Recorder during upgrades
+  from 0.1.0, including when the latest sensor state is unavailable. Keep original
+  measurement timestamps and revalidate the current windows before caching them.
 - Recalculate retained measurement ages on every poll. Report expiration as
   unknown when the cloud no longer confirms it for the retained reading;
   preserve an explicit expired flag.

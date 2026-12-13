@@ -1,7 +1,9 @@
 {
   "domain": "blueconnect_pool",
   "name": "BlueConnect Pool",
-  "after_dependencies": [],
+  "after_dependencies": [
+    "recorder"
+  ],
   "codeowners": [
     "@aspaviento"
   ],

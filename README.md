@@ -155,8 +155,21 @@ Windows can cross midnight:
 Accepted measurements are saved in Home Assistant's private `.storage` directory,
 separately for each config entry. They survive integration reloads and Home
 Assistant restarts. On restoration, each timestamp is checked against the current
-reading windows. Deleting the config entry deletes its cache. This cache is not
-an archive and cannot recover readings lost before upgrading to 0.2.0.
+reading windows. Deleting the config entry deletes its cache.
+
+When upgrading from 0.1.0, missing cached readings are recovered automatically
+from Recorder before the first cloud poll. The integration checks the preceding
+10 days of recorded states for its registered sensors, including attribute-only
+updates. Only numeric readings explicitly marked as accepted and still inside
+the current windows are restored. Their original measurement timestamps are
+preserved, so restoring a reading never makes it appear newly measured. This
+also works when the latest recorded sensor state is unavailable.
+
+An existing cached reading takes precedence over history. History is only queried
+for missing sensors, and recovered readings are immediately saved to the cache.
+Recorder must be enabled and still contain a usable accepted state; excluded or
+purged history cannot be recovered. The integration does not modify Recorder's
+history or configuration, and no manual data import is required.
 
 The cache contains readings, timestamps and quality metadata. It does not duplicate
 account credentials, pool IDs or device serial numbers. It never belongs in this

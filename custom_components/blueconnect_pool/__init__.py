@@ -22,7 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _async_register_services(hass)
 
     coordinator = BlueConnectCoordinator(hass, entry)
-    await coordinator.async_load_cached_data()
+    await coordinator.async_restore_data()
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
