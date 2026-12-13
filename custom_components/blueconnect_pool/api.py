@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
-import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,8 +13,6 @@ from urllib.parse import parse_qsl, quote, urlencode, urlparse
 from aiohttp import ClientError, ClientResponseError, ClientSession
 
 from .const import API_BASE_URL, AWS_REGION, AWS_SERVICE
-
-_LOGGER = logging.getLogger(__name__)
 
 BASE_HEADERS = {
     "User-Agent": "BlueConnect/3.2.1",
@@ -26,6 +23,10 @@ BASE_HEADERS = {
 
 class BlueConnectApiError(Exception):
     """Raised when the BlueConnect API cannot be read."""
+
+
+class BlueConnectAuthError(BlueConnectApiError):
+    """Raised when cloud credentials are rejected."""
 
 
 @dataclass(slots=True)
@@ -60,11 +61,14 @@ class BlueConnectApiClient:
     async def async_last_measurements(self) -> dict[str, Any]:
         """Fetch the latest pool measurements."""
         await self._async_ensure_credentials()
-        path = (
-            f"/swimming_pool/{quote(self._pool_id, safe='')}/"
-            f"blue/{quote(self._blue_id, safe='')}/lastMeasurements"
-        )
-        return await self._async_signed_get(path, {"mode": "blue_and_strip"})
+        path = f"/swimming_pool/{quote(self._pool_id, safe='')}/blue/{quote(self._blue_id, safe='')}/lastMeasurements"
+        try:
+            return await self._async_signed_get(path, {"mode": "blue_and_strip"})
+        except BlueConnectAuthError:
+            # Temporary AWS credentials may have been revoked before expiration.
+            self._credentials = None
+            await self._async_ensure_credentials()
+            return await self._async_signed_get(path, {"mode": "blue_and_strip"})
 
     async def _async_ensure_credentials(self) -> None:
         """Log in when credentials are missing or nearly expired."""
@@ -80,11 +84,20 @@ class BlueConnectApiClient:
             async with self._session.post(url, json=payload, headers=BASE_HEADERS, timeout=30) as response:
                 response.raise_for_status()
                 data = await response.json()
-        except (ClientError, TimeoutError, ClientResponseError) as err:
-            raise BlueConnectApiError(f"BlueConnect login failed: {err}") from err
+        except ClientResponseError as err:
+            if err.status in (401, 403):
+                raise BlueConnectAuthError("BlueConnect credentials rejected") from None
+            raise BlueConnectApiError("BlueConnect login failed") from None
+        except (ClientError, TimeoutError, ValueError):
+            raise BlueConnectApiError("BlueConnect login failed") from None
 
         try:
             credentials = data["credentials"]
+            if not isinstance(credentials, dict) or not all(
+                isinstance(credentials.get(key), str) and credentials[key]
+                for key in ("access_key", "secret_key", "session_token")
+            ):
+                raise ValueError("Invalid temporary credentials")
             expiration = _parse_expiration(credentials["expiration"])
             return AwsCredentials(
                 access_key_id=credentials["access_key"],
@@ -92,9 +105,8 @@ class BlueConnectApiClient:
                 session_token=credentials["session_token"],
                 expiration=expiration,
             )
-        except (KeyError, TypeError, ValueError) as err:
-            _LOGGER.debug("Unexpected BlueConnect login response: %s", data)
-            raise BlueConnectApiError("BlueConnect login response did not include AWS credentials") from err
+        except (KeyError, TypeError, ValueError, OverflowError):
+            raise BlueConnectApiError("BlueConnect login response did not include AWS credentials") from None
 
     async def _async_signed_get(self, path: str, query: dict[str, str] | None = None) -> dict[str, Any]:
         """Run a SigV4-signed GET request."""
@@ -112,8 +124,12 @@ class BlueConnectApiClient:
             async with self._session.get(url, headers=headers, timeout=30) as response:
                 response.raise_for_status()
                 return await response.json()
-        except (ClientError, TimeoutError, ClientResponseError) as err:
-            raise BlueConnectApiError(f"BlueConnect request failed: {err}") from err
+        except ClientResponseError as err:
+            if err.status in (401, 403):
+                raise BlueConnectAuthError("BlueConnect cloud authorization rejected") from None
+            raise BlueConnectApiError("BlueConnect request failed") from None
+        except (ClientError, TimeoutError, ValueError):
+            raise BlueConnectApiError("BlueConnect request failed") from None
 
 
 def _parse_expiration(value: Any) -> datetime:
@@ -122,7 +138,10 @@ def _parse_expiration(value: Any) -> datetime:
         return datetime.fromtimestamp(float(value) / 1000, tz=UTC)
     if isinstance(value, str):
         normalized = value.replace("Z", "+00:00")
-        return datetime.fromisoformat(normalized).astimezone(UTC)
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None:
+            raise ValueError("Credential expiration must include a time zone")
+        return parsed.astimezone(UTC)
     raise ValueError("Unsupported expiration value")
 
 
@@ -192,5 +211,5 @@ def _signature_key(secret_key: str, date_stamp: str) -> bytes:
 
 
 def redact_payload(payload: dict[str, Any]) -> str:
-    """Return a compact payload dump safe enough for debug logs."""
-    return json.dumps(payload, sort_keys=True, default=str)
+    """Log structure only; never log cloud values or identifiers."""
+    return json.dumps({"has_status": "status" in payload, "data_type": type(payload.get("data")).__name__})

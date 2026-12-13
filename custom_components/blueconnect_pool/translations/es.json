@@ -15,15 +15,26 @@
         "data_description": {
           "valid_windows": "Ventanas HH:MM-HH:MM separadas por comas, por ejemplo 10:00-11:00,13:00-15:00,17:00-18:00."
         }
+      },
+      "reauth_confirm": {
+        "title": "Actualizar credenciales",
+        "description": "Introduce las credenciales actuales de Blueriiot.",
+        "data": {
+          "email": "Email",
+          "password": "Contraseña"
+        }
       }
     },
     "error": {
       "required": "Este campo es obligatorio.",
       "invalid_windows": "Usa ventanas HH:MM-HH:MM separadas por comas.",
-      "invalid_scan_interval": "El intervalo de consulta debe ser de al menos 30 minutos."
+      "invalid_scan_interval": "El intervalo debe estar entre 30 y 1440 minutos.",
+      "invalid_auth": "Credenciales rechazadas por Blueriiot.",
+      "cannot_connect": "No se pudo consultar la piscina. Comprueba la conexión y los identificadores."
     },
     "abort": {
-      "already_configured": "Este dispositivo BlueConnect ya esta configurado."
+      "already_configured": "Este dispositivo BlueConnect ya esta configurado.",
+      "reauth_successful": "Credenciales actualizadas correctamente."
     }
   },
   "options": {
@@ -41,7 +52,7 @@
     },
     "error": {
       "invalid_windows": "Usa ventanas HH:MM-HH:MM separadas por comas.",
-      "invalid_scan_interval": "El intervalo de consulta debe ser de al menos 30 minutos."
+      "invalid_scan_interval": "El intervalo debe estar entre 30 y 1440 minutos."
     }
   },
   "entity": {

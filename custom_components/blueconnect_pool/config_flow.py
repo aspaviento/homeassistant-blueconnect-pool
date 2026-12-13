@@ -5,11 +5,12 @@ from __future__ import annotations
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant import config_entries
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_SCAN_INTERVAL
 from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+from .api import BlueConnectApiClient, BlueConnectApiError, BlueConnectAuthError
 from .const import (
     CONF_BLUE_ID,
     CONF_POOL_ID,
@@ -36,6 +37,8 @@ class BlueConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             errors = _validate_user_input(user_input)
             if not errors:
+                errors = await _async_validate_cloud(self.hass, user_input)
+            if not errors:
                 await self.async_set_unique_id(user_input[CONF_BLUE_ID])
                 self._abort_if_unique_id_configured()
                 title = f"BlueConnect {user_input[CONF_BLUE_ID]}"
@@ -55,6 +58,33 @@ class BlueConnectConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             step_id="user",
             data_schema=_schema(user_input),
             errors=errors,
+        )
+
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> config_entries.ConfigFlowResult:
+        """Ask for new credentials without changing the device identity."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self,
+        user_input: dict[str, Any] | None = None,
+    ) -> config_entries.ConfigFlowResult:
+        """Validate replacement credentials and reload the existing entry."""
+        entry = self._get_reauth_entry()
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            errors = await _async_validate_cloud(self.hass, data)
+            if not errors:
+                return self.async_update_reload_and_abort(entry, data_updates=user_input)
+        return self.async_show_form(
+            step_id="reauth_confirm",
+            errors=errors,
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_EMAIL, default=entry.data[CONF_EMAIL]): str,
+                    vol.Required(CONF_PASSWORD): str,
+                }
+            ),
         )
 
     @staticmethod
@@ -161,6 +191,26 @@ def _validate_options_input(user_input: dict[str, Any]) -> dict[str, str]:
         errors[CONF_VALID_WINDOWS] = "invalid_windows"
 
     interval = user_input.get(CONF_SCAN_INTERVAL)
-    if not isinstance(interval, int) or interval < 30:
+    if not isinstance(interval, int) or isinstance(interval, bool) or not 30 <= interval <= 1440:
         errors[CONF_SCAN_INTERVAL] = "invalid_scan_interval"
     return errors
+
+
+async def _async_validate_cloud(hass, data: dict[str, Any]) -> dict[str, str]:
+    """Validate authentication and access before saving a config entry."""
+    client = BlueConnectApiClient(
+        async_get_clientsession(hass),
+        data[CONF_EMAIL],
+        data[CONF_PASSWORD],
+        data[CONF_POOL_ID],
+        data[CONF_BLUE_ID],
+    )
+    try:
+        payload = await client.async_last_measurements()
+    except BlueConnectAuthError:
+        return {"base": "invalid_auth"}
+    except BlueConnectApiError:
+        return {"base": "cannot_connect"}
+    if not isinstance(payload, dict) or payload.get("status") != "OK":
+        return {"base": "cannot_connect"}
+    return {}

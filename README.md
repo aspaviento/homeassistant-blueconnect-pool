@@ -1,6 +1,11 @@
 # BlueConnect Pool for Home Assistant
 
+![Blueriiot](custom_components/blueconnect_pool/brand/logo.png)
+
 Custom Home Assistant integration for BlueConnect / Blue Riiot pool sensors.
+
+Requires Home Assistant **2026.3 or later**. This is an unofficial integration.
+Blueriiot and Fluidra do not maintain or endorse this project.
 
 This integration has been tested with a Blue Connect Plus device.
 
@@ -106,10 +111,11 @@ Default valid windows:
 10:00-11:00,13:00-15:00,17:00-18:00
 ```
 
-The integration validates the timestamp returned by BlueConnect, not the local
-time of the polling run. If BlueConnect returns a measurement outside the valid
-windows, the integration keeps the last accepted value. If there is no previous
-accepted value, the sensors remain unavailable.
+The integration validates each measurement's own timestamp in the Home Assistant
+time zone, not the local time of the polling run. Measurements outside the valid
+windows are ignored independently: other sensors can still update. Older
+measurements never replace newer accepted readings. If a sensor has no previous
+accepted value, it remains unavailable.
 
 The raw `issuer` value returned by BlueConnect is exposed as a sensor attribute.
 For Sigfox-delivered measurements this is expected to appear as `sigfox`.
@@ -143,6 +149,39 @@ Windows can cross midnight:
 ```text
 22:00-02:00
 ```
+
+## Reading retention and freshness
+
+Accepted measurements are saved in Home Assistant's private `.storage` directory,
+separately for each config entry. They survive integration reloads and Home
+Assistant restarts. On restoration, each timestamp is checked against the current
+reading windows. Deleting the config entry deletes its cache. This cache is not
+an archive and cannot recover readings lost before upgrading to 0.2.0.
+
+The cache contains readings, timestamps and quality metadata. It does not duplicate
+account credentials, pool IDs or device serial numbers. It never belongs in this
+public repository.
+
+If the cloud returns an empty or malformed payload, the last accepted readings
+are retained and the poll status is `failed`. A normal response containing only
+out-of-window readings produces `outside_valid_window`. For partial responses,
+valid readings update and other sensors retain their previous accepted values.
+
+The measurement age is recalculated at each poll. The cloud's `expired` flag is
+used when the cloud returns that exact accepted measurement. For readings retained
+without current cloud confirmation, a previous `true` stays true, while `false`
+becomes unknown. The integration does not invent an expiration threshold.
+An available sensor can therefore show an old reading: check its timestamp and
+age before using it in an automation. A successful cloud poll does not imply a
+new measurement or fresh water data.
+
+Setup validates cloud access before saving the entry. If credentials stop working,
+Home Assistant requests reauthentication without changing the existing entities.
+Transient connection failures preserve cached readings when available.
+
+The integration includes Blueriiot icons and logos for light and dark themes.
+They are served locally by Home Assistant 2026.3 and later; a browser refresh may
+be needed after an update.
 
 ## Entities
 
@@ -196,3 +235,22 @@ device to take a new reading.
 ## License
 
 MIT
+
+## Development and validation
+
+Use Python 3.14 in an isolated environment for the current test dependencies:
+
+```bash
+python3.14 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.txt
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check custom_components tests
+.venv/bin/python -m compileall custom_components/blueconnect_pool
+.venv/bin/python -m json.tool custom_components/blueconnect_pool/manifest.json
+.venv/bin/python -m json.tool hacs.json
+```
+
+Tests use synthetic data with real Home Assistant classes and make no live cloud
+requests. CI validates Home Assistant 2026.3 and 2026.12. Release changes are listed
+in [CHANGELOG.md](CHANGELOG.md). Brand asset sources and ownership are documented
+in [brand/README.md](custom_components/blueconnect_pool/brand/README.md).

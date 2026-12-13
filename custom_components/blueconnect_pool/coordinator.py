@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
@@ -11,10 +12,12 @@ from zoneinfo import ZoneInfo
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, CONF_SCAN_INTERVAL
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
-from .api import BlueConnectApiClient, BlueConnectApiError, redact_payload
+from .api import BlueConnectApiClient, BlueConnectApiError, BlueConnectAuthError, redact_payload
 from .const import (
     CONF_BLUE_ID,
     CONF_POOL_ID,
@@ -83,6 +86,7 @@ class BlueConnectCoordinator(DataUpdateCoordinator[PoolData]):
             hass,
             _LOGGER,
             name=DOMAIN,
+            config_entry=entry,
             update_interval=timedelta(minutes=scan_interval_minutes),
         )
 
@@ -95,82 +99,179 @@ class BlueConnectCoordinator(DataUpdateCoordinator[PoolData]):
             entry.data[CONF_BLUE_ID],
         )
         self._last_accepted: PoolData | None = None
+        self._last_successful_poll: datetime | None = None
+        self._cache_dirty = False
+        self._store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}")
+
+    async def async_load_cached_data(self) -> None:
+        """Restore accepted measurements, rechecking the current windows."""
+        try:
+            cached = await self._store.async_load()
+            if not isinstance(cached, dict):
+                return
+            data = parse_pool_data(cached, datetime.now(UTC))
+            measurements = {
+                name: replace(item, expired=True if item.expired is True else None)
+                for name, item in data.measurements.items()
+                if self._timestamp_in_window(item.timestamp)
+            }
+            if measurements:
+                self._last_accepted = replace(
+                    data,
+                    measurements=measurements,
+                    last_blue_measure_timestamp=max(item.timestamp for item in measurements.values()),
+                    last_successful_poll_timestamp=None,
+                )
+        except (OSError, ValueError, TypeError):
+            _LOGGER.warning("Could not restore BlueConnect reading cache")
+
+    async def _async_save_readings(self, data: PoolData) -> None:
+        """Persist readings only; credentials and account identifiers are excluded."""
+        payload = {
+            "status": "OK",
+            "last_blue_measure_timestamp": data.last_blue_measure_timestamp.isoformat(),
+            "data": [
+                {
+                    "name": item.name,
+                    "value": item.value,
+                    "timestamp": item.timestamp.isoformat(),
+                    "expired": item.expired,
+                    "trend": item.trend,
+                    "issuer": item.issuer,
+                    **{
+                        key: getattr(item, key)
+                        for key in (
+                            "ok_min",
+                            "ok_max",
+                            "warning_low",
+                            "warning_high",
+                            "gauge_min",
+                            "gauge_max",
+                        )
+                    },
+                }
+                for item in data.measurements.values()
+            ],
+        }
+        try:
+            await self._store.async_save(payload)
+        except OSError:
+            self._cache_dirty = True
+            _LOGGER.warning("Could not save BlueConnect reading cache")
+        else:
+            self._cache_dirty = False
+
+    def _retained(self, now: datetime) -> dict[str, Measurement]:
+        """Age retained readings without inventing the cloud expiration policy."""
+        if self._last_accepted is None:
+            return {}
+        return {
+            name: replace(
+                item,
+                measurement_age_hours=measurement_age_hours(item.timestamp, now),
+                expired=True if item.expired is True else None,
+            )
+            for name, item in self._last_accepted.measurements.items()
+        }
 
     async def _async_update_data(self) -> PoolData:
-        """Fetch data from BlueConnect."""
-        poll_timestamp = datetime.now(UTC)
+        """Fetch, validate and merge measurements independently by timestamp."""
+        now = datetime.now(UTC)
         try:
             payload = await self._client.async_last_measurements()
+            if not isinstance(payload, dict) or payload.get("status") != "OK":
+                if isinstance(payload, dict):
+                    _LOGGER.debug("Unexpected BlueConnect payload structure: %s", redact_payload(payload))
+                raise BlueConnectApiError("Unexpected BlueConnect response")
+            data = parse_pool_data(payload, now)
+            if not data.measurements:
+                raise BlueConnectApiError("BlueConnect response contains no usable measurements")
+        except BlueConnectAuthError as err:
+            raise ConfigEntryAuthFailed("BlueConnect credentials rejected") from err
         except BlueConnectApiError as err:
-            if self._last_accepted is not None:
-                return replace(
-                    self._last_accepted,
-                    last_poll_timestamp=poll_timestamp,
-                    last_poll_status="failed",
-                    rejection_reason=str(err),
-                )
-            raise UpdateFailed(str(err)) from err
+            if self._last_accepted is None:
+                raise UpdateFailed(str(err)) from err
+            return replace(
+                self._last_accepted,
+                measurements=self._retained(now),
+                last_poll_timestamp=now,
+                last_successful_poll_timestamp=self._last_successful_poll,
+                last_poll_status="failed",
+                rejection_reason=str(err),
+            )
 
-        data = parse_pool_data(payload, poll_timestamp)
-        if data.status != "OK":
-            _LOGGER.debug("Unexpected BlueConnect payload: %s", redact_payload(payload))
-            if self._last_accepted is not None:
-                return replace(
-                    self._last_accepted,
-                    last_poll_timestamp=poll_timestamp,
-                    last_poll_status="failed",
-                    rejection_reason=f"unexpected_status:{data.status}",
-                )
-            raise UpdateFailed(f"BlueConnect status is {data.status!r}")
+        self._last_successful_poll = now
+        measurements = self._retained(now)
+        rejected: list[datetime] = []
+        accepted_any = False
+        for name, item in data.measurements.items():
+            if not self._timestamp_in_window(item.timestamp):
+                if item.timestamp is not None:
+                    rejected.append(item.timestamp)
+                continue
+            accepted_any = True
+            previous = measurements.get(name)
+            if previous is not None and item.timestamp < previous.timestamp:
+                continue
+            measurements[name] = item
 
-        if not self._is_measurement_window_valid(data):
-            rejected = data.last_blue_measure_timestamp
-            reason = "outside_valid_window"
-            if self._last_accepted is not None:
-                return replace(
-                    self._last_accepted,
-                    last_poll_timestamp=poll_timestamp,
-                    last_successful_poll_timestamp=poll_timestamp,
-                    last_poll_status=reason,
-                    rejection_reason=reason,
-                    last_rejected_measure_timestamp=rejected,
-                )
+        reason = None if accepted_any else "outside_valid_window"
+        if not measurements:
             return replace(
                 data,
                 accepted=False,
-                last_poll_status=reason,
-                rejection_reason=reason,
-                last_rejected_measure_timestamp=rejected,
+                measurements={},
+                last_poll_status="outside_valid_window",
+                rejection_reason="outside_valid_window",
+                last_rejected_measure_timestamp=max(rejected, default=data.last_blue_measure_timestamp),
             )
 
-        self._last_accepted = data
-        return data
+        result = replace(
+            data,
+            measurements=measurements,
+            accepted=True,
+            last_blue_measure_timestamp=max(item.timestamp for item in measurements.values()),
+            last_poll_status="ok" if accepted_any else "outside_valid_window",
+            rejection_reason=reason,
+            last_rejected_measure_timestamp=max(rejected, default=None),
+        )
+        previous = self._last_accepted
+        self._last_accepted = result
+        changed = previous is None or {
+            name: replace(item, measurement_age_hours=None) for name, item in previous.measurements.items()
+        } != {name: replace(item, measurement_age_hours=None) for name, item in measurements.items()}
+        if (accepted_any and changed) or self._cache_dirty:
+            await self._async_save_readings(result)
+        return result
 
-    def _is_measurement_window_valid(self, data: PoolData) -> bool:
-        """Return true when the measurement timestamp is inside a configured window."""
-        if not self._valid_windows:
-            return True
-        timestamp = data.last_blue_measure_timestamp
+    def _timestamp_in_window(self, timestamp: datetime | None) -> bool:
+        """Validate each reading in the Home Assistant time zone."""
         if timestamp is None:
             return False
-
-        tz_name = self.hass.config.time_zone
-        local_timestamp = timestamp.astimezone(ZoneInfo(tz_name)) if tz_name else timestamp.astimezone()
-        measurement_time = local_timestamp.time().replace(second=0, microsecond=0)
-        return is_time_in_windows(measurement_time, self._valid_windows)
+        if not self._valid_windows:
+            return True
+        local = timestamp.astimezone(ZoneInfo(self.hass.config.time_zone))
+        return is_time_in_windows(local.time().replace(tzinfo=None), self._valid_windows)
 
 
 def parse_pool_data(payload: dict[str, Any], poll_timestamp: datetime) -> PoolData:
     """Normalize the raw BlueConnect payload."""
     measurements: dict[str, Measurement] = {}
-    for item in payload.get("data") or []:
+    items = payload.get("data")
+    if not isinstance(items, list):
+        items = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
         name = item.get("name")
-        if name not in MEASUREMENT_NAMES:
+        if not isinstance(name, str) or name not in MEASUREMENT_NAMES:
             continue
         value = item.get("value")
-        if not isinstance(value, int | float):
+        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
             continue
         timestamp = parse_timestamp(item.get("timestamp"))
+        if timestamp is None:
+            continue
         measurements[name] = Measurement(
             name=name,
             value=float(value),
@@ -206,7 +307,8 @@ def parse_timestamp(value: Any) -> datetime | None:
     if not isinstance(value, str):
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(UTC)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(UTC) if parsed.tzinfo is not None else None
     except ValueError:
         return None
 
@@ -272,6 +374,6 @@ def _parse_time(value: str) -> time:
 
 def _optional_float(value: Any) -> float | None:
     """Return a float for numeric values."""
-    if isinstance(value, int | float):
+    if not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value):
         return float(value)
     return None

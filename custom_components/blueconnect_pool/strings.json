@@ -15,15 +15,26 @@
         "data_description": {
           "valid_windows": "Comma-separated HH:MM-HH:MM windows, for example 10:00-11:00,13:00-15:00,17:00-18:00."
         }
+      },
+      "reauth_confirm": {
+        "title": "Update credentials",
+        "description": "Enter your current Blueriiot credentials.",
+        "data": {
+          "email": "Email",
+          "password": "Password"
+        }
       }
     },
     "error": {
       "required": "This field is required.",
       "invalid_windows": "Use comma-separated HH:MM-HH:MM windows.",
-      "invalid_scan_interval": "The polling interval must be at least 30 minutes."
+      "invalid_scan_interval": "The polling interval must be between 30 and 1440 minutes.",
+      "invalid_auth": "Blueriiot rejected the credentials.",
+      "cannot_connect": "Could not query the pool. Check connectivity and device identifiers."
     },
     "abort": {
-      "already_configured": "This BlueConnect device is already configured."
+      "already_configured": "This BlueConnect device is already configured.",
+      "reauth_successful": "Reauthentication was successful."
     }
   },
   "options": {
@@ -41,7 +52,7 @@
     },
     "error": {
       "invalid_windows": "Use comma-separated HH:MM-HH:MM windows.",
-      "invalid_scan_interval": "The polling interval must be at least 30 minutes."
+      "invalid_scan_interval": "The polling interval must be between 30 and 1440 minutes."
     }
   },
   "entity": {

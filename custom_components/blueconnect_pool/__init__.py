@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
+import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_DEVICE_ID, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
-import voluptuous as vol
 
 from .const import DOMAIN, SERVICE_REFRESH, SERVICES_REGISTERED
 from .coordinator import BlueConnectCoordinator
@@ -22,6 +22,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _async_register_services(hass)
 
     coordinator = BlueConnectCoordinator(hass, entry)
+    await coordinator.async_load_cached_data()
     await coordinator.async_config_entry_first_refresh()
 
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
@@ -84,3 +85,10 @@ def _coordinators_for_call(hass: HomeAssistant, call: ServiceCall) -> list[BlueC
         entry_ids.update(device.config_entries)
 
     return [coordinator for entry_id, coordinator in coordinators_by_entry.items() if entry_id in entry_ids]
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove cached readings when the user deletes the integration entry."""
+    from homeassistant.helpers.storage import Store
+
+    await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()
