@@ -1,7 +1,5 @@
 # BlueConnect Pool for Home Assistant
 
-![Blueriiot](custom_components/blueconnect_pool/brand/logo.png)
-
 Custom Home Assistant integration for BlueConnect / Blue Riiot pool sensors.
 
 Requires Home Assistant **2026.3 or later**. This is an unofficial integration.
